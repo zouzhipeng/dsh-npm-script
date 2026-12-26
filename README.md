@@ -88,7 +88,7 @@ Optional settings can be overridden through `config` in the profile's `cordis.ym
 
 The plugin has two halves:
 
-- **Host** (`index.js`) resolves the current workspace through Harness's `workspaceRegistry`, scans it for `package.json`, and launches scripts through the `subprocess` service. All HTTP routes are restricted to loopback.
+- **Host** (`index.js`) resolves the current workspace through Harness's `workspaceRegistry`, scans it for `package.json`, and launches scripts through the `subprocess` service. All HTTP routes require `auth: 'required'` and pass DSH's connection admission (`connection.admit` on DSH 0.2.3+, `connection.requestRejection` on 0.2.x) in addition to the loopback fence, so a browser page cannot call them without DSH's login.
 - **Client** (`client.js`) renders the floating button and panel in the `shell.overlay` slot and talks to the Host over same-origin JSON routes.
 
 Scripts are spawned with `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat` and `GIT_PAGER=cat` so tools emit plain text and printed addresses stay intact. The client strips ANSI escapes as a fallback.

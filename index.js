@@ -159,6 +159,49 @@ function isLoopbackRequest(request) {
   }
 }
 
+/**
+ * Ask DSH's Connection service to admit one request before any route work.
+ * DSH 0.2.3+ provides `admit()` (returns `{ peer }` or `{ rejection }`);
+ * 0.2.0–0.2.2 provided `requestRejection()` (returns a status or undefined).
+ * A missing service, an unexpected result, or a thrown check fails closed with
+ * 403, so a browser page cannot reach these routes by bypassing DSH's login.
+ */
+function connectionAdmission(ctx, request) {
+  let connection
+  try {
+    connection = typeof ctx.get === 'function' ? ctx.get('connection') : ctx.connection
+  } catch {
+    return 403
+  }
+  if (connection === null || connection === undefined) return 403
+  if (typeof connection.admit === 'function') {
+    try {
+      const admission = connection.admit({
+        headers: request.headers,
+        method: request.method,
+        url: request.url ?? '/',
+        socket: request.socket,
+      })
+      if (admission !== null && typeof admission === 'object') {
+        if (typeof admission.rejection === 'number') return admission.rejection
+        if (admission.peer !== null && admission.peer !== undefined) return 0
+      }
+      return 403
+    } catch {
+      return 403
+    }
+  }
+  if (typeof connection.requestRejection === 'function') {
+    try {
+      const rejection = connection.requestRejection({ headers: request.headers })
+      return rejection ? Number(rejection) || 403 : 0
+    } catch {
+      return 403
+    }
+  }
+  return 403
+}
+
 /** Default JSON body cap: 64 KiB. */
 const DEFAULT_JSON_BODY_MAX_BYTES = 65536
 
@@ -488,7 +531,7 @@ export function apply(ctx, config) {
     }
   }
 
-  /** Shared fence for every route: loopback only, then the method. */
+  /** Shared fence for every route: loopback, method, then DSH connection admission. */
   const guard = (req, res, method) => {
     if (!isLoopbackRequest(req)) {
       writeJson(res, 403, { ok: false, error: 'forbidden: loopback-only' })
@@ -498,12 +541,18 @@ export function apply(ctx, config) {
       writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       return false
     }
+    const status = connectionAdmission(ctx, req)
+    if (status !== 0) {
+      writeJson(res, status, { ok: false, error: status === 401 ? 'unauthorized: dsh-connection' : status === 503 ? 'unavailable: dsh-connection' : 'forbidden: dsh-connection' })
+      return false
+    }
     return true
   }
 
   const routes = [
     {
       kind: 'exact',
+      auth: 'required',
       path: `${ROUTE_PREFIX}/state`,
       handler: (req, res) => {
         if (!guard(req, res, 'GET')) return
@@ -524,6 +573,7 @@ export function apply(ctx, config) {
     },
     {
       kind: 'exact',
+      auth: 'required',
       path: `${ROUTE_PREFIX}/start`,
       handler: (req, res) => {
         if (!guard(req, res, 'POST')) return
@@ -543,6 +593,7 @@ export function apply(ctx, config) {
     },
     {
       kind: 'exact',
+      auth: 'required',
       path: `${ROUTE_PREFIX}/stop`,
       handler: (req, res) => {
         if (!guard(req, res, 'POST')) return
@@ -561,6 +612,7 @@ export function apply(ctx, config) {
     },
     {
       kind: 'exact',
+      auth: 'required',
       path: `${ROUTE_PREFIX}/output`,
       handler: (req, res) => {
         if (!guard(req, res, 'GET')) return
