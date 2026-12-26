@@ -15,6 +15,7 @@ A floating button for the [DeepSeek Harness](https://github.com/deepseek-ai/deep
 - **Grouped by project** — scans the whole workspace, so a monorepo or several subprojects each get their own section of scripts.
 - **Live status per command** — running / runnable / stopped is shown next to every script. Long-lived commands such as `npm run dev` keep a running state until you stop them.
 - **Captured output** — stdout and stderr are collected while a script runs and stay readable after it exits.
+- **Warnings stand out without alarming** — in stderr, lines that report a warning (`npm warn …`, `warning`, `⚠`, `(!)`) are shown in amber, while real errors stay red.
 - **Clickable URLs** — `http://` and `https://` addresses in the output are rendered as links (new tab) and collected into a shortcuts row above the log. Dev servers that print their debug address work out of the box.
 - **Bilingual UI** — follows the Harness interface language (English / 简体中文).
 
@@ -126,7 +127,7 @@ dsh plugin --profile web add github:zouzhipeng/dsh-npm-script
 
 ### 使用
 
-点击右下角悬浮按钮打开面板；按项目分组列出脚本；点命令执行，执行中的命令显示停止按钮；点「输出」查看日志，日志里的网址可直接点击。按 `Esc` 关闭面板，查看输出时第一次 `Esc` 先返回列表。
+点击右下角悬浮按钮打开面板；按项目分组列出脚本；点命令执行，执行中的命令显示停止按钮；点「输出」查看日志，日志里的网址可直接点击。标准错误中以 `npm warn`、`warning`、`⚠`、`(!)` 开头的警告行用黄色显示，其余错误仍为红色。按 `Esc` 关闭面板，查看输出时第一次 `Esc` 先返回列表。
 
 ### 配置
 

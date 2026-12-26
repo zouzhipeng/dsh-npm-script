@@ -256,6 +256,9 @@ window.__ModuleLoader__.load({
 .npmc-stream-label:first-child { margin-top: 0; }
 .npmc-stream[data-stream='stderr'] { color: var(--dsw-alias-state-error-primary); }
 .npmc-stream[data-stream='stderr'][data-empty='true'] { color: var(--dsw-alias-label-dimmed); }
+/* A warning line inside stderr is not a failure; keep it amber so only real
+   errors read as red. */
+.npmc-line-warn { color: var(--dsw-alias-state-warn-label); }
 /* A printed address stays in the stream's own color and is marked by its
    underline, so a linkified line still reads as captured output. */
 .npmc-link {
@@ -464,24 +467,64 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Render one stream, turning printed addresses into links.
+     * A stderr line that reports a warning rather than an error: npm prints
+     * `npm warn ...`, bundlers print `warning`, `WARN` or `⚠`, and Rollup
+     * prefixes its warnings with `(!)`.
+     */
+    const WARN_PATTERN = /(?:^|[^a-z])warn(?:ing)?s?(?:[^a-z]|$)|^\s*⚠|^\s*\(!\)/i
+
+    /**
+     * Whether one captured stderr line is a warning.
+     * @param line - one line of captured stderr, without its line separator.
+     * @returns true when the line announces a warning.
+     */
+    function isWarning(line) {
+      return WARN_PATTERN.test(line)
+    }
+
+    /**
+     * Split one piece of text into plain runs and link elements.
+     * @param slice - text that may contain printed addresses.
+     * @param keyPrefix - distinguishes link keys across lines of one stream.
+     * @returns the original string when there is nothing to link, else its parts.
+     */
+    function linkify(slice, keyPrefix) {
+      const parts = []
+      let cursor = 0
+      for (const match of slice.matchAll(URL_PATTERN)) {
+        const candidate = trimUrl(match[0])
+        if (candidate === '') continue
+        if (match.index > cursor) parts.push(slice.slice(cursor, match.index))
+        parts.push(React.createElement(OutputLink, { key: `${keyPrefix}url-${match.index}`, href: candidate }))
+        cursor = match.index + candidate.length
+      }
+      if (cursor < slice.length) parts.push(slice.slice(cursor))
+      return parts.length === 0 ? slice : parts
+    }
+
+    /**
+     * Render one stream, turning printed addresses into links. Stderr is split
+     * into lines so a line that announces a warning can carry the warning
+     * color while the rest keeps the error color.
      * @param text - captured stdout or stderr.
      * @param stream - which stream, for the `data-stream` attribute.
      * @returns the stream span.
      */
     function renderStream(text, stream) {
-      const parts = []
-      let cursor = 0
-      for (const match of text.matchAll(URL_PATTERN)) {
-        const candidate = trimUrl(match[0])
-        if (candidate === '') continue
-        if (match.index > cursor) parts.push(text.slice(cursor, match.index))
-        parts.push(React.createElement(OutputLink, { key: `url-${match.index}`, href: candidate }))
-        cursor = match.index + candidate.length
+      if (stream !== 'stderr') {
+        return React.createElement('span', { className: 'npmc-stream', 'data-stream': stream }, linkify(text, ''))
       }
-      if (cursor < text.length) parts.push(text.slice(cursor))
-      return React.createElement('span', { className: 'npmc-stream', 'data-stream': stream },
-        parts.length === 0 ? text : parts)
+      const lines = text.split('\n')
+      const children = []
+      lines.forEach((line, index) => {
+        if (index === lines.length - 1 && line === '') return
+        const content = index < lines.length - 1 ? `${line}\n` : line
+        children.push(React.createElement('span', {
+          key: `line-${index}`,
+          className: isWarning(line) ? 'npmc-line npmc-line-warn' : 'npmc-line',
+        }, linkify(content, `${index}-`)))
+      })
+      return React.createElement('span', { className: 'npmc-stream', 'data-stream': stream }, children)
     }
 
     /** An outlined terminal prompt mark for the launcher and the header. */
