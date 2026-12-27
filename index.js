@@ -109,7 +109,7 @@ export const Config = {
 }
 
 /** Host services this plugin cannot work without. */
-export const inject = ['webServer', 'subprocess', 'workspaceRegistry']
+export const inject = ['webServer', 'subprocess', 'workspaceRegistry', 'connection']
 
 /** IPv4 127/8 predicate (four decimal octets, first == 127). */
 function isIPv4Loopback(v4) {
@@ -163,13 +163,15 @@ function isLoopbackRequest(request) {
  * Ask DSH's Connection service to admit one request before any route work.
  * DSH 0.2.3+ provides `admit()` (returns `{ peer }` or `{ rejection }`);
  * 0.2.0–0.2.2 provided `requestRejection()` (returns a status or undefined).
+ * `scope` must carry `connection.authentication` in its `inject` on 0.2.3+,
+ * because Cordis traces service methods against the caller's injected scope.
  * A missing service, an unexpected result, or a thrown check fails closed with
  * 403, so a browser page cannot reach these routes by bypassing DSH's login.
  */
-function connectionAdmission(ctx, request) {
+function connectionAdmission(scope, request) {
   let connection
   try {
-    connection = typeof ctx.get === 'function' ? ctx.get('connection') : ctx.connection
+    connection = typeof scope.get === 'function' ? scope.get('connection') : scope.connection
   } catch {
     return 403
   }
@@ -326,6 +328,10 @@ export function apply(ctx, config) {
   const runs = new Map()
   /** Workspace scans keyed by workspace id: `{ at, projects }`. */
   const scans = new Map()
+
+  /** Admission scope gains `connection.authentication` on DSH 0.2.3+ so Cordis traces admit() correctly. */
+  let admissionScope = ctx
+  ctx.inject(['connection.authentication'], (scope) => { admissionScope = scope }, 'npm-commands: admission scope')
 
   let npmExecutable
 
@@ -541,7 +547,7 @@ export function apply(ctx, config) {
       writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       return false
     }
-    const status = connectionAdmission(ctx, req)
+    const status = connectionAdmission(admissionScope, req)
     if (status !== 0) {
       writeJson(res, status, { ok: false, error: status === 401 ? 'unauthorized: dsh-connection' : status === 503 ? 'unavailable: dsh-connection' : 'forbidden: dsh-connection' })
       return false
