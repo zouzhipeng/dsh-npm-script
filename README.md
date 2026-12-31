@@ -88,7 +88,7 @@ Optional settings can be overridden through `config` in the profile's `cordis.ym
 
 The plugin has two halves:
 
-- **Host** (`index.js`) resolves the current workspace through Harness's `workspaceRegistry`, scans it for `package.json`, and launches scripts through the `subprocess` service. All HTTP routes require `auth: 'required'` and pass DSH's connection admission (`connection.admit` on DSH 0.2.3+, `connection.requestRejection` on 0.2.x) in addition to the loopback fence, so a browser page cannot call them without DSH's login.
+- **Host** (`index.js`) resolves the current workspace through Harness's `workspaceRegistry`, scans its directory roots for `package.json` (the default environment's resources on newer DSH releases, `workspace.path` on 0.2.x), and launches scripts through the `subprocess` service. All HTTP routes require `auth: 'required'` and pass DSH's connection admission (`connection.admit` on DSH 0.2.3+, `connection.requestRejection` on 0.2.x) in addition to the loopback fence, so a browser page cannot call them without DSH's login.
 - **Client** (`client.js`) renders the floating button and panel in the `shell.overlay` slot and talks to the Host over same-origin JSON routes.
 
 Scripts are spawned with `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat` and `GIT_PAGER=cat` so tools emit plain text and printed addresses stay intact. The client strips ANSI escapes as a fallback.
@@ -114,6 +114,8 @@ Scripts are spawned with `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat` and `GIT_PAGER=c
 ## 简体中文
 
 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web 界面添加一个**悬浮按钮**：点击后按项目分组列出工作区里所有 `package.json` 脚本，可直接运行、停止常驻命令（如 `npm run dev`）、查看捕获的 stdout / stderr。输出里的 `http(s)` 地址会变成可点击链接并在新标签页打开，同时在日志上方汇总成一行快捷入口。
+
+扫描目录取自工作区默认环境的资源列表（新版 DSH），同时兼容旧版的 `workspace.path`。
 
 ### 安装
 

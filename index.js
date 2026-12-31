@@ -268,47 +268,51 @@ function isRecord(value) {
 }
 
 /**
- * Walk one workspace directory for `package.json` files carrying at least one
+ * Walk workspace directories for `package.json` files carrying at least one
  * string script. Symlinked directories are not followed, so a link cycle
  * cannot make discovery unbounded.
- * @param root - canonical workspace directory.
- * @param maxDepth - directory levels below `root` to visit.
+ * @param roots - canonical workspace directories, main directory first.
+ * @param maxDepth - directory levels below each root to visit.
  * @returns projects ordered root-first, then by relative directory.
  */
-async function discoverProjects(root, maxDepth) {
+async function discoverProjects(roots, maxDepth) {
   const found = []
-  const walk = async (dir, rel, depth) => {
-    const manifest = await readJsonFile(join(dir, 'package.json'))
-    if (isRecord(manifest) && isRecord(manifest.scripts)) {
-      const scripts = Object.entries(manifest.scripts)
-        .filter(([, command]) => typeof command === 'string' && command.trim() !== '')
-        .map(([name, command]) => ({ name, command }))
-      if (scripts.length > 0) {
-        found.push({
-          dir: rel,
-          name: typeof manifest.name === 'string' && manifest.name !== ''
-            ? manifest.name
-            : (rel === '' ? basename(root) : rel),
-          packageName: typeof manifest.name === 'string' ? manifest.name : '',
-          scripts,
-        })
+  for (const root of roots) {
+    const prefix = roots.length > 1 ? basename(root) : ''
+    const walk = async (dir, rel, depth) => {
+      const manifest = await readJsonFile(join(dir, 'package.json'))
+      if (isRecord(manifest) && isRecord(manifest.scripts)) {
+        const scripts = Object.entries(manifest.scripts)
+          .filter(([, command]) => typeof command === 'string' && command.trim() !== '')
+          .map(([name, command]) => ({ name, command }))
+        if (scripts.length > 0) {
+          found.push({
+            root,
+            dir: rel,
+            name: typeof manifest.name === 'string' && manifest.name !== ''
+              ? manifest.name
+              : (rel === '' ? basename(root) : rel),
+            packageName: typeof manifest.name === 'string' ? manifest.name : '',
+            scripts,
+          })
+        }
+      }
+      if (depth >= maxDepth) return
+      let entries
+      try {
+        entries = await readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue
+        if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) continue
+        const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`
+        await walk(join(dir, entry.name), childRel, depth + 1)
       }
     }
-    if (depth >= maxDepth) return
-    let entries
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) continue
-      const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`
-      await walk(join(dir, entry.name), childRel, depth + 1)
-    }
+    await walk(root, prefix, 0)
   }
-  await walk(root, '', 0)
   found.sort((a, b) => (a.dir === '' ? -1 : b.dir === '' ? 1 : a.dir.localeCompare(b.dir)))
   return found
 }
@@ -332,6 +336,27 @@ export function apply(ctx, config) {
   /** Admission scope gains `connection.authentication` on DSH 0.2.3+ so Cordis traces admit() correctly. */
   let admissionScope = ctx
   ctx.inject(['connection.authentication'], (scope) => { admissionScope = scope }, 'npm-commands: admission scope')
+
+  /**
+   * Directory roots of one workspace. DSH 0.2.x kept `path` on the Workspace
+   * record; newer releases store directories in the default environment's
+   * resources, with its main directory first.
+   */
+  const workspaceRoots = (workspace) => {
+    if (workspace === undefined || workspace === null) return []
+    if (typeof workspace.path === 'string' && workspace.path !== '') return [workspace.path]
+    const environments = ctx.workspaceRegistry.environments
+    if (environments !== undefined && workspace.defaultEnvironmentId !== undefined) {
+      try {
+        return environments.require(workspace.defaultEnvironmentId).resources
+          .filter((resource) => resource?.kind === 'dir' && typeof resource.path === 'string' && resource.path !== '')
+          .map((resource) => resource.path)
+      } catch {
+        return []
+      }
+    }
+    return []
+  }
 
   let npmExecutable
 
@@ -366,10 +391,14 @@ export function apply(ctx, config) {
 
   /** Scan a workspace, reusing a recent walk. */
   const projectsOf = async (workspace, force) => {
+    const roots = workspaceRoots(workspace)
+    const signature = roots.join('\0')
     const cached = scans.get(workspace.id)
-    if (!force && cached !== undefined && Date.now() - cached.at < settings.scanCacheMs) return cached.projects
-    const projects = await discoverProjects(workspace.path, settings.scanDepth)
-    scans.set(workspace.id, { at: Date.now(), projects })
+    if (!force && cached !== undefined && cached.signature === signature && Date.now() - cached.at < settings.scanCacheMs) {
+      return cached.projects
+    }
+    const projects = await discoverProjects(roots, settings.scanDepth)
+    scans.set(workspace.id, { at: Date.now(), signature, projects })
     return projects
   }
 
@@ -411,9 +440,15 @@ export function apply(ctx, config) {
       }
       if (canonical !== undefined) {
         let best
+        let bestLength = -1
         for (const workspace of registry.list()) {
-          if (canonical !== workspace.path && !canonical.startsWith(workspace.path + sep)) continue
-          if (best === undefined || workspace.path.length > best.path.length) best = workspace
+          for (const root of workspaceRoots(workspace)) {
+            if (canonical !== root && !canonical.startsWith(root + sep)) continue
+            if (root.length > bestLength) {
+              best = workspace
+              bestLength = root.length
+            }
+          }
         }
         if (best !== undefined) return best
       }
@@ -427,7 +462,7 @@ export function apply(ctx, config) {
     const projects = await projectsOf(workspace, force)
     return {
       ok: true,
-      workspace: { id: workspace.id, title: workspace.title, path: workspace.path },
+      workspace: { id: workspace.id, title: workspace.title, path: workspaceRoots(workspace)[0] ?? null },
       projects: projects.map((project) => ({
         dir: project.dir,
         name: project.name,
@@ -455,8 +490,8 @@ export function apply(ctx, config) {
     const key = slotKey(workspace.id, dir, script)
     const live = runs.get(slotRuns.get(key))
     if (live !== undefined && live.status === 'running') throw new Error(`'${script}' is already running`)
-    const cwd = join(workspace.path, dir)
-    if (cwd !== workspace.path && !cwd.startsWith(workspace.path + sep)) {
+    const cwd = join(project.root, dir)
+    if (cwd !== project.root && !cwd.startsWith(project.root + sep)) {
       throw new Error(`project directory '${dir}' escapes the workspace`)
     }
 
